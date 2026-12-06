@@ -9,6 +9,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -29,20 +30,21 @@ func DecodeSeed(b64 string, size int) ([]byte, error) {
 }
 
 // SeedSizes is how many random bytes each key type takes: Ed25519's RFC 8032 seed, X25519's RFC 7748
-// scalar, and P-384's private scalar, which is 48 bytes.
+// scalar, P-384's private scalar, which is 48 bytes, and ML-DSA-87's FIPS 204 seed, which is 32 and
+// which every value makes a key from, so it needs no check at all.
 //
 // Another ECDSA curve is not just a line here. Taking the raw bytes as the scalar and refusing the
 // ones at or above the curve's order costs nothing only because P-384's order is within 2^190 of
 // 2^384. P-256 would refuse about one seed in 2^32, and P-521, whose order needs 521 of the 528
 // bits in 66 bytes, would refuse about 99 in 100. Either needs a different construction.
-var SeedSizes = map[string]int{"ed25519": 32, "x25519": 32, "p384": 48}
+var SeedSizes = map[string]int{"ed25519": 32, "x25519": 32, "p384": 48, "mldsa87": 32}
 
-// PrivateKeyPEM turns a seed into a PKCS#8 "PRIVATE KEY" PEM. keyType is "ed25519", "x25519" or
-// "p384", and the seed SeedSizes[keyType] bytes.
+// PrivateKeyPEM turns a seed into a PKCS#8 "PRIVATE KEY" PEM. keyType is "ed25519", "x25519",
+// "p384" or "mldsa87", and the seed SeedSizes[keyType] bytes.
 func PrivateKeyPEM(keyType, seedB64 string) (string, error) {
 	size, known := SeedSizes[keyType]
 	if !known {
-		return "", fmt.Errorf("type must be \"ed25519\", \"x25519\" or \"p384\", got %q", keyType)
+		return "", fmt.Errorf("type must be \"ed25519\", \"x25519\", \"p384\" or \"mldsa87\", got %q", keyType)
 	}
 	seed, err := DecodeSeed(seedB64, size)
 	if err != nil {
@@ -61,6 +63,12 @@ func PrivateKeyPEM(keyType, seedB64 string) (string, error) {
 		// The bytes are the private scalar, which must be below the curve's order: all but about
 		// one in 2^194 random values are.
 		key, err = ecdsa.ParseRawPrivateKey(elliptic.P384(), seed)
+		if err != nil {
+			return "", err
+		}
+	case "mldsa87":
+		// FIPS 204 expands the seed into the key, so every 32-byte value is one.
+		key, err = mldsa.NewPrivateKey(mldsa.MLDSA87(), seed)
 		if err != nil {
 			return "", err
 		}
@@ -101,8 +109,8 @@ func X25519PublicKey(secretB64 string) (string, error) {
 
 // ParseKey reads one PEM block: PKCS#8 "PRIVATE KEY", SEC 1 "EC PRIVATE KEY" (tls_private_key's
 // private_key_pem for ECDSA) or "PUBLIC KEY". It returns the public key, and the private key when
-// there is one. ECDSA keys come back as their crypto/ecdsa types; Ed25519 and X25519 as
-// ed25519.PublicKey/PrivateKey and *ecdh.PublicKey/PrivateKey.
+// there is one. ECDSA and ML-DSA keys come back as their crypto/ecdsa and crypto/mldsa types;
+// Ed25519 and X25519 as ed25519.PublicKey/PrivateKey and *ecdh.PublicKey/PrivateKey.
 func ParseKey(keyPEM string) (pub crypto.PublicKey, priv crypto.PrivateKey, err error) {
 	block, rest := pem.Decode([]byte(keyPEM))
 	if block == nil {
@@ -132,12 +140,14 @@ func ParseKey(keyPEM string) (pub crypto.PublicKey, priv crypto.PrivateKey, err 
 			pub = k.PublicKey()
 		case *ecdsa.PrivateKey:
 			pub = &k.PublicKey
+		case *mldsa.PrivateKey:
+			pub = k.Public()
 		default:
 			return nil, nil, fmt.Errorf("unsupported private key type %T", priv)
 		}
 	}
 	switch pub.(type) {
-	case ed25519.PublicKey, *ecdh.PublicKey, *ecdsa.PublicKey:
+	case ed25519.PublicKey, *ecdh.PublicKey, *ecdsa.PublicKey, *mldsa.PublicKey:
 	default:
 		return nil, nil, fmt.Errorf("unsupported public key type %T", pub)
 	}
