@@ -8,13 +8,13 @@ description: |-
 
 # function: private_key_pem
 
-Turns random bytes into a PKCS#8 `PRIVATE KEY` PEM. For `ed25519` they are 32 bytes, the RFC 8032 seed; for `x25519`, 32 bytes, the RFC 7748 scalar; for `p384`, 48 bytes, the ECDSA private scalar, which must be below the curve's order (all but about one in 2^190 random values are).
+Turns random bytes into a PKCS#8 `PRIVATE KEY` PEM. For `ed25519` they are 32 bytes, the RFC 8032 seed; for `x25519`, 32 bytes, the RFC 7748 scalar; for `p384`, 48 bytes, the ECDSA private scalar, which must be below the curve's order (all but about one in 2^194 random values are).
 
 ## Example Usage
 
 ```terraform
 resource "random_bytes" "signing" {
-  length = 32
+  length = 32 # 48 for "p384"
 }
 
 locals {

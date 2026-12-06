@@ -96,7 +96,7 @@ func newPrivateKeyPEM() function.Function {
 		summary: "An Ed25519, X25519 or P-384 private key, as PKCS#8 PEM, from random bytes",
 		description: "Turns random bytes into a PKCS#8 `PRIVATE KEY` PEM. For `ed25519` they are 32 bytes, the RFC 8032 seed; " +
 			"for `x25519`, 32 bytes, the RFC 7748 scalar; for `p384`, 48 bytes, the ECDSA private scalar, which must be " +
-			"below the curve's order (all but about one in 2^190 random values are).",
+			"below the curve's order (all but about one in 2^194 random values are).",
 		params: []function.Parameter{
 			str("type", "`ed25519`, `x25519` or `p384`."),
 			str("seed", "The random bytes in standard base64: a `random_bytes` resource's `base64`, with `length = 32`, or `48` for `p384`."),

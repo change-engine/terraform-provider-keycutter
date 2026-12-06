@@ -6,7 +6,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha256"   // Thumbprint's hash, and SHA-256 for ES256
 	_ "crypto/sha512" // SHA-384 and SHA-512, for ES384 and ES512
 	"encoding/asn1"
 	"encoding/base64"
