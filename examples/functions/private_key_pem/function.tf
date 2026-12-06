@@ -1,5 +1,5 @@
 resource "random_bytes" "signing" {
-  length = 32
+  length = 32 # 48 for "p384"
 }
 
 locals {

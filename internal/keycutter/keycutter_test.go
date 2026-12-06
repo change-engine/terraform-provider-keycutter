@@ -1,9 +1,19 @@
 package keycutter
 
 import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 )
@@ -149,8 +159,11 @@ func TestJWT(t *testing.T) {
 			t.Errorf("%s claims: no error", name)
 		}
 	}
-	if _, err := JWT(p256PEM, claims, ""); err == nil {
-		t.Error("P-256 key: no error")
+	if h := string(ok(b64url.DecodeString(strings.Split(ok(JWT(p256PEM, claims, ""))(t), ".")[0]))(t)); h != `{"alg":"ES256","typ":"JWT"}` {
+		t.Errorf("P-256 header %s", h)
+	}
+	if _, err := JWT(alicePEM, claims, ""); err == nil {
+		t.Error("X25519 key: no error")
 	}
 }
 
@@ -190,4 +203,126 @@ func base64ToHex(t *testing.T, s string) string {
 		out = append(out, digits[c>>4], digits[c&15])
 	}
 	return string(out)
+}
+
+// RFC 6979 appendices A.2.5, A.2.6 and A.2.7: each curve's key, its public point, and its signature
+// of "sample" under the hash JWS pairs with that curve. P-521's values are 521 bits, which the RFC
+// prints as 131 hex digits; they carry a leading zero here to make the curve's 66 bytes.
+const (
+	rfc6979P256D  = "C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721"
+	rfc6979P256Ux = "60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6"
+	rfc6979P256Uy = "7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299"
+	rfc6979P256R  = "EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716"
+	rfc6979P256S  = "F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8"
+
+	rfc6979P384D  = "6B9D3DAD2E1B8C1C05B19875B6659F4DE23C3B667BF297BA9AA47740787137D896D5724E4C70A825F872C9EA60D2EDF5"
+	rfc6979P384Ux = "EC3A4E415B4E19A4568618029F427FA5DA9A8BC4AE92E02E06AAE5286B300C64DEF8F0EA9055866064A254515480BC13"
+	rfc6979P384Uy = "8015D9B72D7D57244EA8EF9AC0C621896708A59367F9DFB9F54CA84B3F1C9DB1288B231C3AE0D4FE7344FD2533264720"
+	rfc6979P384R  = "94EDBB92A5ECB8AAD4736E56C691916B3F88140666CE9FA73D64C4EA95AD133C81A648152E44ACF96E36DD1E80FABE46"
+	rfc6979P384S  = "99EF4AEB15F178CEA1FE40DB2603138F130E740A19624526203B6351D0A3A94FA329C145786E679E7B82C71A38628AC8"
+
+	rfc6979P521D  = "00FAD06DAA62BA3B25D2FB40133DA757205DE67F5BB0018FEE8C86E1B68C7E75CAA896EB32F1F47C70855836A6D16FCC1466F6D8FBEC67DB89EC0C08B0E996B83538"
+	rfc6979P521Ux = "01894550D0785932E00EAA23B694F213F8C3121F86DC97A04E5A7167DB4E5BCD371123D46E45DB6B5D5370A7F20FB633155D38FFA16D2BD761DCAC474B9A2F5023A4"
+	rfc6979P521Uy = "00493101C962CD4D2FDDF782285E64584139C2F91B47F87FF82354D6630F746A28A0DB25741B5B34A828008B22ACC23F924FAAFBD4D33F81EA66956DFEAA2BFDFCF5"
+	rfc6979P521R  = "00C328FAFCBD79DD77850370C46325D987CB525569FB63C5D3BC53950E6D4C5F174E25A1EE9017B5D450606ADD152B534931D7D4E8455CC91F9B15BF05EC36E377FA"
+	rfc6979P521S  = "00617CCE7CF5064806C467F678D3B4080D6F1CC50AF26CA209417308281B68AF282623EAA63E5B5C0723D8B8C37FF0777B1A20F8CCB1DCCC43997F1EE0E44DA4A67A"
+)
+
+// ecdsaVectors is every curve jwt signs with, the JWS algorithm and hash it uses, and RFC 6979's
+// vectors for it.
+var ecdsaVectors = []struct {
+	curve           elliptic.Curve
+	alg             string
+	hash            crypto.Hash
+	d, ux, uy, r, s string
+}{
+	{elliptic.P256(), "ES256", crypto.SHA256, rfc6979P256D, rfc6979P256Ux, rfc6979P256Uy, rfc6979P256R, rfc6979P256S},
+	{elliptic.P384(), "ES384", crypto.SHA384, rfc6979P384D, rfc6979P384Ux, rfc6979P384Uy, rfc6979P384R, rfc6979P384S},
+	{elliptic.P521(), "ES512", crypto.SHA512, rfc6979P521D, rfc6979P521Ux, rfc6979P521Uy, rfc6979P521R, rfc6979P521S},
+}
+
+// ecPEM is the PKCS#8 PEM of a raw ECDSA scalar. private_key_pem only cuts P-384, but jwt signs
+// with any of the three curves, so the other two need their keys from here.
+func ecPEM(t *testing.T, curve elliptic.Curve, dHex string) string {
+	t.Helper()
+	key := ok(ecdsa.ParseRawPrivateKey(curve, hexB64(t, dHex)))(t)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ok(x509.MarshalPKCS8PrivateKey(key))(t)}))
+}
+
+func hexB64(t *testing.T, h string) []byte {
+	t.Helper()
+	return ok(hex.DecodeString(h))(t)
+}
+
+func TestPrivateKeyPEMP384(t *testing.T) {
+	seed := base64.StdEncoding.EncodeToString(hexB64(t, rfc6979P384D))
+	jwk := ok(JWK(ok(PrivateKeyPEM("p384", seed))(t), true))(t)
+	b64 := func(h string) string { return b64url.EncodeToString(hexB64(t, h)) }
+	want := map[string]string{"kty": "EC", "crv": "P-384", "x": b64(rfc6979P384Ux), "y": b64(rfc6979P384Uy), "d": b64(rfc6979P384D)}
+	want["kid"] = Thumbprint(want)
+	assertMap(t, "p384", jwk, want)
+	if _, err := PrivateKeyPEM("p384", rfc8037Seed); err == nil {
+		t.Error("a 32-byte seed for p384: no error")
+	}
+	// 48 bytes of 0xff is above the curve's order, so it is not a scalar.
+	if _, err := PrivateKeyPEM("p384", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 48))); err == nil {
+		t.Error("a scalar above the order: no error")
+	}
+}
+
+func TestSignJWSECDSA(t *testing.T) {
+	claims := `{"exp": 1700000000, "role": "anon"}`
+	for _, v := range ecdsaVectors {
+		t.Run(v.alg, func(t *testing.T) {
+			// Each half of a JWS ECDSA signature is the curve's size: 32, 48 and, for P-521's 521
+			// bits, 66 bytes.
+			size := (v.curve.Params().BitSize + 7) / 8
+			padHex := func(i *big.Int) string { return fmt.Sprintf("%0*X", size*2, i) }
+			digest := func(b []byte) []byte { h := v.hash.New(); h.Write(b); return h.Sum(nil) }
+
+			keyPEM := ecPEM(t, v.curve, v.d)
+			_, priv := ok2(ParseKey(keyPEM))(t)
+			key := priv.(*ecdsa.PrivateKey)
+			if x, y := padHex(key.X), padHex(key.Y); x != v.ux || y != v.uy {
+				t.Fatalf("public point\n%s, %s\nwant\n%s, %s", x, y, v.ux, v.uy)
+			}
+
+			// Go's deterministic nonce gives RFC 6979's signature of "sample".
+			var rs struct{ R, S *big.Int }
+			if _, err := asn1.Unmarshal(ok(key.Sign(nil, digest([]byte("sample")), v.hash))(t), &rs); err != nil {
+				t.Fatal(err)
+			}
+			if r, s := padHex(rs.R), padHex(rs.S); r != v.r || s != v.s {
+				t.Errorf("r, s =\n%s, %s\nwant\n%s, %s", r, s, v.r, v.s)
+			}
+
+			tok := ok(JWT(keyPEM, claims, "k1"))(t)
+			if again := ok(JWT(keyPEM, claims, "k1"))(t); again != tok {
+				t.Error("not deterministic")
+			}
+			parts := strings.Split(tok, ".")
+			if h := string(ok(b64url.DecodeString(parts[0]))(t)); h != `{"alg":"`+v.alg+`","kid":"k1","typ":"JWT"}` {
+				t.Errorf("header %s", h)
+			}
+			// R || S at the curve's width, not the ASN.1 Go signs with.
+			sig := ok(b64url.DecodeString(parts[2]))(t)
+			if len(sig) != 2*size {
+				t.Fatalf("signature is %d bytes, want %d", len(sig), 2*size)
+			}
+			r, s := new(big.Int).SetBytes(sig[:size]), new(big.Int).SetBytes(sig[size:])
+			if !ecdsa.Verify(&key.PublicKey, digest([]byte(parts[0]+"."+parts[1])), r, s) {
+				t.Error("signature does not verify")
+			}
+		})
+	}
+}
+
+func ok2[A, B any](a A, b B, err error) func(*testing.T) (A, B) {
+	return func(t *testing.T) (A, B) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, b
+	}
 }

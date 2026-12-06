@@ -8,6 +8,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -27,9 +28,23 @@ func DecodeSeed(b64 string, size int) ([]byte, error) {
 	return seed, nil
 }
 
-// PrivateKeyPEM turns a 32-byte seed into a PKCS#8 "PRIVATE KEY" PEM. keyType is "ed25519" or "x25519".
+// SeedSizes is how many random bytes each key type takes: Ed25519's RFC 8032 seed, X25519's RFC 7748
+// scalar, and P-384's private scalar, which is 48 bytes.
+//
+// Another ECDSA curve is not just a line here. Taking the raw bytes as the scalar and refusing the
+// ones at or above the curve's order costs nothing only because P-384's order is within 2^190 of
+// 2^384. P-256 would refuse about one seed in 2^32, and P-521, whose order needs 521 of the 528
+// bits in 66 bytes, would refuse about 99 in 100. Either needs a different construction.
+var SeedSizes = map[string]int{"ed25519": 32, "x25519": 32, "p384": 48}
+
+// PrivateKeyPEM turns a seed into a PKCS#8 "PRIVATE KEY" PEM. keyType is "ed25519", "x25519" or
+// "p384", and the seed SeedSizes[keyType] bytes.
 func PrivateKeyPEM(keyType, seedB64 string) (string, error) {
-	seed, err := DecodeSeed(seedB64, 32)
+	size, known := SeedSizes[keyType]
+	if !known {
+		return "", fmt.Errorf("type must be \"ed25519\", \"x25519\" or \"p384\", got %q", keyType)
+	}
+	seed, err := DecodeSeed(seedB64, size)
 	if err != nil {
 		return "", err
 	}
@@ -42,8 +57,13 @@ func PrivateKeyPEM(keyType, seedB64 string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-	default:
-		return "", fmt.Errorf("type must be \"ed25519\" or \"x25519\", got %q", keyType)
+	case "p384":
+		// The bytes are the private scalar, which must be below the curve's order: all but about
+		// one in 2^194 random values are.
+		key, err = ecdsa.ParseRawPrivateKey(elliptic.P384(), seed)
+		if err != nil {
+			return "", err
+		}
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
