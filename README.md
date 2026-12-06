@@ -6,15 +6,15 @@ Cuts keys, hashes and tokens from `random_bytes`, as provider-defined functions 
 
 The randomness comes from `hashicorp/random`, and everything here is deterministic crypto on it: the same inputs give
 the same output on every plan, so there are no resources and nothing but the caller's own state. That is also why
-`jwt` only signs with Ed25519, whose signatures are deterministic, unlike ECDSA's.
+`jwt` only signs deterministically: Ed25519 as it is, and ECDSA with RFC 6979's nonce.
 
 | Function | Gives |
 |---|---|
-| `private_key_pem(type, seed)` | An Ed25519 or X25519 PKCS#8 private key from 32 random bytes |
+| `private_key_pem(type, seed)` | An Ed25519, X25519 (32 random bytes) or P-384 (48) PKCS#8 private key |
 | `public_key_pem(key)` | The SubjectPublicKeyInfo PEM of a key |
 | `x25519_public_key(secret_key)` | The raw X25519 public key of a raw secret key, as libsodium's `crypto_box` uses them |
 | `jwk(key)` / `private_jwk(key)` | A key's JWK, with its RFC 7638 thumbprint as `kid` |
-| `jwt(key, claims, kid)` | An EdDSA-signed JWT |
+| `jwt(key, claims, kid)` | An EdDSA (Ed25519) or ES256/ES384/ES512 (ECDSA) signed JWT |
 | `scram_sha256(password, salt, iterations)` | A PostgreSQL SCRAM-SHA-256 password verifier |
 | `pbkdf2(password, salt, iterations, format)` | A PBKDF2-HMAC-SHA256 key rendered through a template, as `change-engine/pbkdf2`'s `pbkdf2_key` |
 
