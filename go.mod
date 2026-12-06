@@ -1,6 +1,6 @@
 module github.com/change-engine/terraform-provider-keycutter
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/hashicorp/terraform-plugin-docs v0.25.0

@@ -93,12 +93,13 @@ const seedDoc = "32 random bytes in standard base64: a `random_bytes` resource's
 func newPrivateKeyPEM() function.Function {
 	return &cutter{
 		name:    "private_key_pem",
-		summary: "An Ed25519, X25519 or P-384 private key, as PKCS#8 PEM, from random bytes",
+		summary: "An Ed25519, X25519, P-384 or ML-DSA-87 private key, as PKCS#8 PEM, from random bytes",
 		description: "Turns random bytes into a PKCS#8 `PRIVATE KEY` PEM. For `ed25519` they are 32 bytes, the RFC 8032 seed; " +
 			"for `x25519`, 32 bytes, the RFC 7748 scalar; for `p384`, 48 bytes, the ECDSA private scalar, which must be " +
-			"below the curve's order (all but about one in 2^194 random values are).",
+			"below the curve's order (all but about one in 2^194 random values are); for `mldsa87`, 32 bytes, " +
+			"the FIPS 204 seed, which every value makes a key from.",
 		params: []function.Parameter{
-			str("type", "`ed25519`, `x25519` or `p384`."),
+			str("type", "`ed25519`, `x25519`, `p384` or `mldsa87`."),
 			str("seed", "The random bytes in standard base64: a `random_bytes` resource's `base64`, with `length = 32`, or `48` for `p384`."),
 		},
 		run: func(a []any) (any, error) { return keycutter.PrivateKeyPEM(a[0].(string), a[1].(string)) },
@@ -157,14 +158,15 @@ func newPrivateJWK() function.Function {
 func newJWT() function.Function {
 	return &cutter{
 		name:    "jwt",
-		summary: "An EdDSA- or ECDSA-signed JWT",
+		summary: "An EdDSA-, ECDSA- or ML-DSA-signed JWT",
 		description: "Signs `claims` as a compact JWS with the header `{\"alg\":alg,\"kid\":kid,\"typ\":\"JWT\"}`, " +
 			"leaving `kid` out when it is empty. `alg` follows the key: `EdDSA` for Ed25519; `ES256`, `ES384` or `ES512` " +
-			"for ECDSA on P-256, P-384 or P-521. Both sign deterministically, Ed25519 by design (RFC 8032) and ECDSA with " +
-			"RFC 6979's nonce, so the token only changes when the key or claims do. Put `iat` and `exp` in the claims, " +
+			"for ECDSA on P-256, P-384 or P-521; `ML-DSA-87` and its siblings for ML-DSA (RFC 9964). All three sign " +
+			"deterministically, Ed25519 by design (RFC 8032), ECDSA with RFC 6979's nonce and ML-DSA with FIPS 204's " +
+			"deterministic variant, so the token only changes when the key or claims do. Put `iat` and `exp` in the claims, " +
 			"derived from a fixed window rather than `timestamp()`, or the token changes on every plan.",
 		params: []function.Parameter{
-			str("key", "An Ed25519 or ECDSA private key PEM, as `private_key_pem(...)` or `tls_private_key`'s `private_key_pem` give it."),
+			str("key", "An Ed25519, ECDSA or ML-DSA private key PEM, as `private_key_pem(...)` or `tls_private_key`'s `private_key_pem` give it."),
 			str("claims", "The claims, as a JSON object: `jsonencode({...})`."),
 			str("kid", "The key ID to put in the header, such as `jwk(key).kid`, or `\"\"` for none."),
 		},

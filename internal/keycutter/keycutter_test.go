@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 )
@@ -324,5 +326,54 @@ func ok2[A, B any](a A, b B, err error) func(*testing.T) (A, B) {
 			t.Fatal(err)
 		}
 		return a, b
+	}
+}
+
+// TestMLDSA87 pins the key, its AKP JWK and thumbprint, and a signature to RFC 9964 appendix A.1
+// figure 5 (testdata/rfc9964-mldsa87.json), whose JWS turns out to carry FIPS 204's deterministic
+// signature, so it pins the signing too.
+func TestMLDSA87(t *testing.T) {
+	var v struct{ Kty, Alg, Kid, Priv, Pub, JWS string }
+	if err := json.Unmarshal(ok(os.ReadFile("testdata/rfc9964-mldsa87.json"))(t), &v); err != nil {
+		t.Fatal(err)
+	}
+	seed := base64.StdEncoding.EncodeToString(ok(b64url.DecodeString(v.Priv))(t))
+	keyPEM := ok(PrivateKeyPEM("mldsa87", seed))(t)
+
+	want := map[string]string{"kty": v.Kty, "alg": v.Alg, "pub": v.Pub, "kid": v.Kid}
+	assertMap(t, "mldsa87 public", ok(JWK(ok(PublicKeyPEM(keyPEM))(t), false))(t), want)
+	want["priv"] = v.Priv
+	assertMap(t, "mldsa87", ok(JWK(keyPEM, true))(t), want)
+
+	// Signing the RFC's own JWS input gives back the RFC's token, so the signature it published is
+	// the deterministic one. Its header has no "typ", which is why this does not go through JWT.
+	_, priv := ok2(ParseKey(keyPEM))(t)
+	parts := strings.Split(v.JWS, ".")
+	header, payload := ok(b64url.DecodeString(parts[0]))(t), ok(b64url.DecodeString(parts[1]))(t)
+	if got := ok(SignJWSMLDSA(priv.(*mldsa.PrivateKey), header, payload))(t); got != v.JWS {
+		t.Error("does not reproduce RFC 9964's JWS")
+	}
+
+	// A token of our own, with the header jwt writes.
+	claims := `{"exp": 1700000000, "role": "anon"}`
+	tok := ok(JWT(keyPEM, claims, v.Kid))(t)
+	if again := ok(JWT(keyPEM, claims, v.Kid))(t); again != tok {
+		t.Error("not deterministic")
+	}
+	parts = strings.Split(tok, ".")
+	if h := string(ok(b64url.DecodeString(parts[0]))(t)); h != `{"alg":"ML-DSA-87","kid":"`+v.Kid+`","typ":"JWT"}` {
+		t.Errorf("header %s", h)
+	}
+	sig := ok(b64url.DecodeString(parts[2]))(t)
+	if len(sig) != mldsa.MLDSA87SignatureSize {
+		t.Fatalf("signature is %d bytes, want %d", len(sig), mldsa.MLDSA87SignatureSize)
+	}
+	pub := priv.(*mldsa.PrivateKey).PublicKey()
+	if err := mldsa.Verify(pub, []byte(parts[0]+"."+parts[1]), sig, &mldsa.Options{}); err != nil {
+		t.Errorf("signature does not verify: %v", err)
+	}
+
+	if _, err := PrivateKeyPEM("mldsa87", base64.StdEncoding.EncodeToString(make([]byte, 31))); err == nil {
+		t.Error("a 31-byte seed for mldsa87: no error")
 	}
 }
